@@ -66,7 +66,7 @@ def select_settings(directory):
 
 
 def emit(winners):
-    branches = {"resolve": "if (d.is_resolve)", "clear_image": "else if (d.is_clear)", "copy": "else"}
+    branches = {"resolve": "if (d->is_resolve)", "clear_image": "else if (d->is_clear)", "copy": "else"}
     for operation, counts in SAMPLES.items():
         prefix = "" if operation == "resolve" else "} "
         print(f"{prefix}{branches[operation]} {{")
@@ -81,9 +81,9 @@ def emit(winners):
                 print("      {" + ", ".join(cells) + f"}}, /* {bpe} bpe */")
             print("   };")
 
-        sample_index = ("util_logbase2(d.src_samples) - 1" if operation == "resolve"
-                        else "util_logbase2(d.effective_dst_samples)")
-        indices = f"[util_logbase2(d.dst_bpe)][{sample_index}]"
+        sample_index = ("util_logbase2(d->src_samples) - 1" if operation == "resolve"
+                        else "util_logbase2(d->effective_dst_samples)")
+        indices = f"[util_logbase2(d->dst_bpe)][{sample_index}]"
         print()
         print(f"   bytes_per_lane = bpl{indices};")
         print(f"   wave_size = wave_sizes{indices};")
