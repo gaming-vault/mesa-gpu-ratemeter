@@ -15,16 +15,17 @@ def configurations(has_fmask):
     for operation in ("clear_image", "copy", "resolve"):
         samples = (2, 4, 8) if operation == "resolve" else (1, 2, 4, 8)
         for fmt, bpe in FORMATS.items():
-            for count in samples:
-                test = f"vkd.imgbw.{operation}.2d.1layers.{fmt}.{count}s"
-                # GENERAL disables sample-zero clears so we measure writes to every sample.
-                use_general = has_fmask and operation == "clear_image" and count > 1
-                dst_samples = 1 if operation == "resolve" else count
-                for multiplier in (1, 2, 4, 8, 16):
-                    if has_fmask and multiplier < dst_samples:
-                        continue
-                    for wave in (32, 64):
-                        yield test, bpe * multiplier, wave, use_general
+            for sample_count in samples:
+                test = f"vkd.imgbw.{operation}.2d.1layers.{fmt}.{sample_count}s"
+                layouts = ("general", "fmask") if has_fmask and sample_count > 1 else ("nofmask",)
+                for layout in layouts:
+                    sample_zero = operation == "clear_image" and layout == "fmask"
+                    dst_samples = 1 if operation == "resolve" or sample_zero else sample_count
+                    for elements_per_lane in (1, 2, 4, 8, 16):
+                        if has_fmask and elements_per_lane < dst_samples:
+                            continue
+                        for wave in (32, 64):
+                            yield test, bpe * elements_per_lane, wave, layout
 
 
 def main():
@@ -53,8 +54,8 @@ def main():
     args.output_dir.mkdir(parents=True, exist_ok=True)
     failures = []
     with TemporaryDirectory(dir=args.output_dir) as staging:
-        for test, bpl, wave, use_general in configurations(args.fmask == "yes"):
-            name = f"{test}.bpl{bpl}.wave{wave}.csv"
+        for test, bpl, wave, layout in configurations(args.fmask == "yes"):
+            name = f"{test}.{layout}.bpl{bpl}.wave{wave}.csv"
             result = args.output_dir / name
             if result.exists():
                 continue
@@ -67,7 +68,7 @@ def main():
                        AC_CS_BLIT_WAVE_SIZE=str(wave))
 
             cmd = [args.binary, "-no-validator", *benchmark_args]
-            if use_general:
+            if layout == "general":
                 cmd.append("-general")
             cmd.extend([f"-output={pending}", test])
             print(name, flush=True)
