@@ -25,7 +25,7 @@ def configurations(has_fmask):
                         if has_fmask and elements_per_lane < dst_samples:
                             continue
                         for wave in (32, 64):
-                            yield test, bpe * elements_per_lane, wave, layout
+                            yield test, bpe, bpe * elements_per_lane, wave, layout
 
 
 def main():
@@ -54,7 +54,7 @@ def main():
     args.output_dir.mkdir(parents=True, exist_ok=True)
     failures = []
     with TemporaryDirectory(dir=args.output_dir) as staging:
-        for test, bpl, wave, layout in configurations(args.fmask == "yes"):
+        for test, bpe, bpl, wave, layout in configurations(args.fmask == "yes"):
             name = f"{test}.{layout}.bpl{bpl}.wave{wave}.csv"
             result = args.output_dir / name
             if result.exists():
@@ -65,6 +65,7 @@ def main():
             env = dict(os.environ,
                        radv_image_meta_path="2",
                        AC_CS_BLIT_BPL=str(bpl),
+                       AC_CS_BLIT_BPL_BPE=str(bpe),
                        AC_CS_BLIT_WAVE_SIZE=str(wave))
 
             cmd = [args.binary, "-no-validator", *benchmark_args]
