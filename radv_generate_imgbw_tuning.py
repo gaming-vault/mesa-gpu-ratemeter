@@ -9,7 +9,8 @@ import re
 from statistics import geometric_mean
 
 FORMATS = {"r8": 1, "r16f": 2, "rgba8": 4, "rgba16f": 8, "rgba32f": 16}
-SAMPLES = {"resolve": (2, 4, 8), "clear_image": (1, 2, 4, 8), "copy": (1, 2, 4, 8)}
+MSAA_SAMPLES = (2, 4, 8)
+SAMPLES = {"resolve": MSAA_SAMPLES, "clear_image": (1, 2, 4, 8), "copy": (1, 2, 4, 8)}
 FILENAME = re.compile(
     r"vkd\.imgbw\.(resolve|clear_image|copy)\.2d\.1layers\.(\w+)\."
     r"(\d+)s\.(nofmask|general|fmask)\.bpl(\d+)\.wave(32|64)\.csv"
@@ -68,7 +69,7 @@ def select_settings(directory):
         if key not in winners or rank > winners[key]:
             winners[key] = rank
 
-    for operation, fmask, counts, _ in branches(split):
+    for operation, fmask, counts in branches(split):
         for fmt in FORMATS:
             for samples in counts:
                 key = operation, fmask, fmt, samples
@@ -81,44 +82,53 @@ def select_settings(directory):
 
 
 def branches(split):
-    if split:
-        yield "resolve", True, SAMPLES["resolve"], "d->is_resolve && blit->src_has_non_identity_fmask"
-    yield "resolve", False, SAMPLES["resolve"], "d->is_resolve"
-    if split:
-        yield "clear_image", True, (2, 4, 8), "d->clear_sample0_only"
-    yield "clear_image", False, SAMPLES["clear_image"], "d->is_clear"
-    if split:
-        yield "copy", True, (2, 4, 8), "blit->copy_physical_samples"
-    yield "copy", False, SAMPLES["copy"], None
+    for operation, counts in SAMPLES.items():
+        if split:
+            yield operation, True, MSAA_SAMPLES
+        yield operation, False, counts
+
+
+def emit_tables(winners, operation, fmask, counts, indent):
+    for name in ("bpl", "wave_sizes"):
+        print(f"{indent}static const unsigned {name}[][{len(counts)}] = {{")
+        print(indent + "   /* " + ", ".join(map(str, counts)) + " samples */")
+        for fmt, bpe in FORMATS.items():
+            cells = []
+            for samples in counts:
+                key = operation, fmask, fmt, samples
+                _, wave, negative_bpl = winners[key]
+                cells.append(str(-negative_bpl if name == "bpl" else wave))
+            print(indent + "   {" + ", ".join(cells) + f"}}, /* {bpe} bpe */")
+        print(indent + "};")
+
+    if operation == "resolve":
+        sample_index = "util_logbase2(d->src_samples) - 1"
+    elif fmask:
+        sample_index = "util_logbase2(d->dst_samples) - 1"
+    else:
+        sample_index = "util_logbase2(d->effective_dst_samples)"
+    indices = f"[util_logbase2(d->dst_bpe)][{sample_index}]"
+    print()
+    print(f"{indent}bytes_per_lane = bpl{indices};")
+    print(f"{indent}wave_size = wave_sizes{indices};")
 
 
 def emit(winners, split):
-    for i, (operation, fmask, counts, condition) in enumerate(branches(split)):
-        prefix = "} else " if i else ""
-        branch = f"if ({condition}) " if condition else ""
-        print(f"{prefix}{branch}{{")
-        for name in ("bpl", "wave_sizes"):
-            print(f"   static const unsigned {name}[][{len(counts)}] = {{")
-            print("      /* " + ", ".join(map(str, counts)) + " samples */")
-            for fmt, bpe in FORMATS.items():
-                cells = []
-                for samples in counts:
-                    key = operation, fmask, fmt, samples
-                    _, wave, negative_bpl = winners[key]
-                    cells.append(str(-negative_bpl if name == "bpl" else wave))
-                print("      {" + ", ".join(cells) + f"}}, /* {bpe} bpe */")
-            print("   };")
-
-        if operation == "resolve":
-            sample_index = "util_logbase2(d->src_samples) - 1"
-        elif fmask:
-            sample_index = "util_logbase2(d->dst_samples) - 1"
+    operations = (
+        ("resolve", "if (d->is_resolve)", "blit->src_has_non_identity_fmask"),
+        ("clear_image", "} else if (d->is_clear)", "d->clear_sample0_only"),
+        ("copy", "} else", "blit->copy_physical_samples"),
+    )
+    for operation, branch, condition in operations:
+        print(f"{branch} {{")
+        if split:
+            print(f"   if ({condition}) {{")
+            emit_tables(winners, operation, True, MSAA_SAMPLES, "      ")
+            print("   } else {")
+            emit_tables(winners, operation, False, SAMPLES[operation], "      ")
+            print("   }")
         else:
-            sample_index = "util_logbase2(d->effective_dst_samples)"
-        indices = f"[util_logbase2(d->dst_bpe)][{sample_index}]"
-        print()
-        print(f"   bytes_per_lane = bpl{indices};")
-        print(f"   wave_size = wave_sizes{indices};")
+            emit_tables(winners, operation, False, SAMPLES[operation], "   ")
     print("}")
 
 
